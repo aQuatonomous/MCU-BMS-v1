@@ -154,6 +154,13 @@ def cmd_status(a):
     cs = mem[D.sym("g_clock_status")[0]]; sws = (mem[0x40023808] >> 2) & 3; dh = mem[0xE000EDF0]
     line("MCU clock", cs == 0 and sws == 2, f"g_clock_status={cs} (0 = HSE+PLL ok), SYSCLK source {'PLL' if sws == 2 else 'NOT PLL'}")
     line("MCU core", not (dh & 0x20000) and not (dh & 0x80000), "running" if not (dh & 0x20000 or dh & 0x80000) else "HALTED or LOCKED UP")
+    fo_mode = (mem[0x40020800] >> 2) & 0xF; fo_odr = (mem[0x40020814] >> 1) & 3
+    line("FETOFF lines PC1/PC2", fo_mode == 0x5 and fo_odr == 0, "both driven LOW by the MCU (FETs allowed; if the MCU stops driving them the BQ pull-up turns the FETs OFF)" if fo_mode == 0x5 and fo_odr == 0 else f"NOT both driven low (MODER bits 0x{fo_mode:X}, ODR bits {fo_odr:02b}) - FETs are held OFF")
+    try:
+        pol = words("g_fet_boot_policy", 1)[0]
+        line("FET boot policy", None, {1: "1 = RESUME: after an MCU restart the FETs return to their previous state by themselves", 0: "0 = STAY OFF: after an MCU restart the FETs stay off until turned on"}.get(pol, f"unknown ({pol})") + "  (config/bms_options.csv: fet_boot_policy)")
+    except SystemExit:
+        pass
     line("RST_SHUT (PC0)", (mem[0x40020800] & 3) == 1 and not (mem[0x40020814] & 1), "driven low by the MCU" if (mem[0x40020800] & 3) == 1 and not (mem[0x40020814] & 1) else "NOT driven low")
     outdir = os.path.join(ROOT, "data", "status"); os.makedirs(outdir, exist_ok=True); out = os.path.join(outdir, "latest.csv")
     run([sys.executable, "-I", os.path.join(HERE, "read_bms_csv.py"), "--samples", "1", "--out", out], capture_output=True)

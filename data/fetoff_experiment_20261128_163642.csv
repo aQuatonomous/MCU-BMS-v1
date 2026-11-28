@@ -1,0 +1,10 @@
+step,PC1_DFETOFF,PC2_CFETOFF,fet_before,fet_first_change,ms_to_change,fet_1p5s_later,current_mA
+1. MCU drives PC1/PC2 LOW (deasserted),0,0,0x30,0x30,,0x30,7
+3a. DFETOFF HIGH (assert)  -> expect DSG off,1,0,0x05,0x21,0,0x21,0
+3b. DFETOFF LOW (release)  -> expect DSG on,0,0,0x21,0x09,219,0x05,7
+4a. CFETOFF HIGH (assert)  -> expect CHG off,0,1,0x05,0x14,0,0x14,7
+4b. CFETOFF LOW (release)  -> expect CHG on,0,0,0x14,0x05,29,0x05,0
+5a. FAIL-SAFE: PC1/PC2 -> inputs (undriven) -> expect both off,1,1,0x05,0x30,0,0x30,0
+5a. 4.5 s later,,,,,,0x30,
+5b. MCU drives LOW again   -> expect both on,0,0,0x30,0x09,103,0x05,-7
+PC1/PC2 driven LOW (normal running state),0,0,0x30,0x30,,0x30,0

@@ -14,7 +14,7 @@ Everything here was verified on the real board; where something is an assumption
 3. **Right now only two BQ protections are active: SCD (short circuit, 10 A) and COV (cell overvoltage, 4250 mV), plus CUV (3289 mV).** There is **no** discharge-overcurrent (OCD), no charge-overcurrent (OCC) and **no temperature protection** (no thermistors attached). The tools' host-side guard (4.5 A, 3.3 V/cell, 60 °C) reacts in seconds, not microseconds. Do not rely on it as a protection.
 4. **BQ settings live in the BQ's RAM.** They disappear whenever the BQ is reset or the BMS is power-cycled. The MCU re-applies them automatically within about 5 s (section 6), but a freshly power-cycled BQ has default (weaker) protections until then.
 5. **Never put security keys or fuse / permanent-failure registers in the configuration file.** The generator blocks the security block outright and demands an explicit `FUSE-OK` acknowledgement for fuse / PF registers (section 6.1).
-6. **Do not unplug the ST-Link or reset the MCU while the load is energised.** The firmware is designed so a reset does not enable anything, but a live test should not be interrupted.
+6. **Fail-safe FET-off lines (since 2026-11-28):** whenever the MCU is not driving PC1/PC2 (powered off, in reset, being flashed), the BQ turns CHG and DSG **off**. With the default `fet_boot_policy = 1` the FETs then come back **by themselves** when the MCU starts again, if they were on before (see section 6.4). **Do not unplug the ST-Link or reset the MCU while the load is energised** unless you want the output cut briefly.
 7. The BQ76952's OTP (permanent memory) is **not** used: OTP writes are blocked on this part (Battery Status bit OTPB = 1) and nothing here programs it.
 
 ---
@@ -223,6 +223,10 @@ python3 tools/bms.py status            # ~15 s later: every setting should say M
 | `0x9308` | FET Options | `0x1D` (default `0x0D`) | adds PDSG_EN: pre-discharge before DSG closes |
 | `0x930E` | Predischarge timeout | 50 → 500 ms (default 5 = 50 ms) | DSG is forced on when this expires |
 | `0x930F` | Predischarge stop delta | 0 (default 50) | voltage check disabled — LD is measured upstream of the ideal diodes and can't see the pre-charge, so it is **timing-only** |
+| `0x9301` | DCHG Pin Config | `0x0A` (default `0x00` = unused) | DCHG pin enabled and **actively driven**: high (~1.8 V, measured) when CHG is off, low when CHG is on. Bits: 1–0 = pin function (2 = DCHG), bits 7–2 = OPT5…OPT0 (OPT_n = bit n+2), so `0x0A` = function 2 + OPT1. ⚠ `0x06` is a trap: it sets OPT0 = weak pull-down to VSS. |
+| `0x92FA` | CFETOFF Pin Config | `0x12` (default `0x00`) | **MCU FET-off line for CHG (+PCHG)**, active-high, with a weak pull-up to REG1. The MCU drives PC2 LOW from boot = CHG allowed; drive it HIGH (or stop driving it) = CHG off within ~1 ms. |
+| `0x92FB` | DFETOFF Pin Config | `0x12` (default `0x00`) | same for DSG (+PDSG) on PC1. **Fail-safe:** whenever the MCU is off, in reset or being reflashed, the pull-ups turn BOTH FETs off. |
+| `0x9302` | DDSG Pin Config | `0x0A` (default `0x00`) | same for the DDSG pin: ~1.8 V when DSG is off, low when DSG is on (TRM 13.3.2.16–17, Tables 13-13/14) |
 
 **Deliberately not in the file:** enabling the FETs; temperature protections (no thermistors); cell balancing (`0x9335 = 0x00`, off); permanent-failure/fuse settings (`PF_FUSE` = 0, so a PF turns the FETs off but cannot blow the fuse); anything OTP.
 
@@ -272,6 +276,30 @@ Manual write example (the programmer CLI prints a harmless "Failed to download d
 STM32_Programmer_CLI -c port=SWD sn=<serial> mode=HOTPLUG freq=1800 -w32 <address-of-g_bq_scdd_req> 0xFE7E030F   # SCD delay = 15
 ```
 Easier: use `bms.py` (`fets-off`, `sleep-disable`, `bq-reset --yes`, `fets-on --yes`, `arm --yes`).
+
+### 6.4 FET behaviour when the MCU restarts (`fet_boot_policy`) — owner decision 2026-11-28
+
+The MCU drives two "FET-off" lines into the BQ: **PC1 → DFETOFF** (turns DSG + PDSG off) and **PC2 → CFETOFF** (turns CHG + PCHG off). Both are active-high, and the BQ has a weak pull-up on each (`0x92FA` / `0x92FB` = `0x12`), so **an undriven line means "FET off"**. Consequences:
+
+| Situation | What happens to CHG / DSG |
+|---|---|
+| MCU running normally | lines driven LOW → the BQ is free to run the FETs (protections and host commands still apply) |
+| MCU powered off, held in reset, crashed into reset, or being reflashed | lines float HIGH → **both FETs OFF within ~1 ms** (fail-safe, tested) |
+| MCU starts again | depends on `fet_boot_policy` (below) |
+| BMS / BQ power-cycled or reset | the BQ forgets FET_EN → FETs stay **off** until `python3 tools/bms.py arm --yes` (independent of this policy) |
+
+`fet_boot_policy` in **`config/bms_options.csv`**:
+
+| Value | Name | After an MCU restart | Tested 2026-11-28 (FETs on, MCU reset, no load) |
+|---|---|---|---|
+| **1** | **RESUME (current setting)** | The MCU releases the lines immediately; the BQ restores its previous FET state on its own. If the FETs were on, they come back on **without anyone asking** (through the 500 ms pre-discharge). | off during the reset → PDSG at ~1.2 s → CHG + DSG on by ~2.4 s, stayed on |
+| 0 | STAY OFF | The MCU holds the lines asserted, sends ALL_FETS_OFF, then releases the lines. FETs stay off until a host turns them on (`bms.py fets-on --yes`). | off during the reset and still off 10 s later |
+
+**To change it:** edit the value in `config/bms_options.csv`, then `python3 tools/bms.py config apply`. `python3 tools/bms.py status` shows which policy the chip is running (line *FET boot policy*). Firmware: `fetoff_lines_init()` / `fetoff_boot_finish()` in `Src/fetoff_test.c`.
+
+**To test the FET-off lines again:** `python3 -I tools/fetoff_experiment.py` (load disconnected) — asserts/releases each line and simulates "MCU off", timing the BQ's reaction.
+
+**Not verified yet:** the behaviour with the MCU completely **unpowered** (the BQ pull-up then feeds an unpowered STM32 pin; neither the pull-up strength nor the STM32 rating at 0 V supply has been checked). Measure PC1/PC2 and the FET state with the MCU supply removed before relying on it.
 
 ---
 

@@ -3,7 +3,7 @@
 | File | What it controls |
 |---|---|
 | `bms_settings.csv` | The BQ76952 settings the MCU applies **at every start-up** and re-checks every few seconds (so a BMS power cycle can't leave the BQ on default settings). One row per register: address, size, value, and a plain-language meaning. |
-| `bms_options.csv` | How the auto-configuration behaves (on/off, first-check delay, check period, keep-awake interval). |
+| `bms_options.csv` | How the auto-configuration behaves (on/off, first-check delay, check period, keep-awake interval) and **`fet_boot_policy`**: what the FETs do when the MCU restarts (1 = resume their previous state automatically — current setting; 0 = stay off until turned on). See `docs/User-Guide.md` section 6.4. |
 
 **To change a setting**
 

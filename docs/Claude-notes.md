@@ -353,3 +353,41 @@ BOOT0 has a resistor to ground plus a push button to VDD, so it is low by defaul
   per-trial files were preserved and regrouped under data/scd_sweep/<run>/.
 - Docs: docs/User-Guide.md (step-by-step upload/read/write/studies/troubleshooting), config/README.md, data/README.md, README.md pointer. 51 scratch files in data/ removed.
 - FET_ENABLE note: on this board FET_ENABLE switches the FETs on immediately (pre-discharge then DSG/CHG), so `bms.py arm` is meant for the load DISCONNECTED and ends with ALL_FETS_OFF.
+
+## DCHG / DDSG pins enabled (owner request) - 2026-11-28
+- Manual (SLUUBY2B 13.3.2.16-17): both Pin Config registers read 0x00 = PIN_FXN 0 = Unused (also the power-up default); no weak pulls. Observed before: MCU read PC3/PC4 flipping together (3 of 25 high),
+  owner meter DCHG 0.2 V, DDSG 0.768 V then 0.2 V. Pins thought to be floating (inference).
+- Set 0x9301 and 0x9302 to 0x02 (function 2 = DCHG/DDSG; all OPT bits 0: active-high polarity, REG18 drive, tri-state when driven "hi", pulls off) in config/bms_settings.csv; applied by the start-up
+  autoconfig (11 settings now). Verified MATCH. Schematic use of these nets not checked.
+- Follow-up 2026-11-28: with 0x02 the pins still floated (owner: both 0.834 V; MCU unchanged). Owner confirmed DCHG and DDSG are separate nets. Set both to 0x06
+  (adds OPT1 = actively drive high when the FET is disabled; REG18 drive). Applied via config/bms_settings.csv; result in the chat.
+- CORRECTION 2026-11-28: 0x06 on DCHG/DDSG was my bit-position error. Table 13-13/14: bits 7-2 = OPT5..OPT0 (OPT_n = bit n+2), bits 1-0 = PIN_FXN. 0x06 = PIN_FXN 2 + OPT0 (WEAK PULL-DOWN to VSS), not OPT1.
+  Owner measured 0.034 V on both pins with the FETs off, consistent with the pull-down. Corrected to 0x0A (PIN_FXN 2 + OPT1 = bit 3 = active drive high).
+
+## MCU CFETOFF / DFETOFF experiment (owner request) - 2026-11-28
+- Manual SLUUBY2B 6.5 + Tables 13-6/13-7: Pin Config function 2 = CFETOFF (disables CHG+PCHG) / DFETOFF (disables DSG+PDSG; OPT4 = BOTHOFF);
+  OPT5 = 0 active-high. Datasheet: digital input 0-5.5 V, VIH 0.66 x REG18 (~1.2 V), VIL 0.33 x REG18 - MCU 3.3 V drive is fine.
+- New firmware Src/fetoff_test.c (g_fetoff_req: drive PC1/PC2 + time the BQ reaction; write 0x92FA/0x92FB 0x00<->0x02 only while FETs off) and tools/fetoff_experiment.py.
+- Result (no load, data/fetoff_experiment_20261128_162453.csv): with FETs on (0x05),
+  DFETOFF high -> DSG off within 0-1 ms (0x21), CHG unaffected; release -> PDSG at 143 ms, DSG back on by ~1.5 s (500 ms pre-discharge).
+  CFETOFF high -> CHG off within 1 ms (0x14), DSG unaffected; release -> CHG back at 191 ms.
+  Both high -> both off within 0 ms (0x30); both low -> PDSG at 99 ms then CHG+DSG on.
+  Times are to the BQ's FET Status register (its driver state), ~1 ms poll resolution; gate / output voltages not measured.
+- Restored afterwards: ALL_FETS_OFF, 0x92FA/0x92FB back to 0x00 (verified), PC1/PC2 back to floating inputs. Not added to the start-up config (owner decision pending).
+
+## CFETOFF / DFETOFF made permanent with fail-safe-off (owner decision) - 2026-11-28
+- config/bms_settings.csv: 0x92FA and 0x92FB = 0x12 (function 2 active-high + OPT2 weak pull-up to REG1). Firmware fetoff_lines_init() drives PC1/PC2 LOW first thing in main().
+  The old Pin-Config mailbox (0x00/0x02, no pull-up) is retired (refuses) so it cannot remove the fail-safe. bms.py status shows the PC1/PC2 state.
+- Verified (no load, data/fetoff_experiment_20261128_163642.csv): DFETOFF high -> DSG off 0 ms; release -> PDSG 219 ms, DSG back. CFETOFF high -> CHG off 0 ms; release -> CHG back 29 ms.
+  FAIL-SAFE: PC1/PC2 switched to inputs -> both FETs off within 0 ms, still off 4.5 s later; driven low again -> back on (PDSG at 103 ms).
+- MCU software reset with CHG+DSG on: FETs dropped (reset floats the lines) and came back on BY THEMSELVES within ~1.2 s (seen going through pre-discharge, 0x1D),
+  because ALL_FETS_ON was still in force in the BQ. Exact dropout duration not measured. OPEN: owner to decide if the MCU should send ALL_FETS_OFF at boot instead.
+- Not verified: behaviour with the MCU UNPOWERED (pull-up into an unpowered STM32 pin; the BQ's pull-up value and the STM32 FT-pin rating at VDD=0 were not checked).
+
+## fet_boot_policy (owner decision) - 2026-11-28
+- Owner: FETs must come back on automatically after an MCU restart, documented and changeable later. Implemented as option fet_boot_policy in config/bms_options.csv
+  (-> BMS_CFG_FET_BOOT_POLICY): 1 = RESUME (default: lines released at boot, BQ restores its previous state), 0 = STAY OFF (lines held asserted, ALL_FETS_OFF sent, then released).
+  Firmware: fetoff_lines_init() (first in main) + fetoff_boot_finish() (after I2C). g_fet_boot_policy / g_fet_boot_result readable; bms.py status shows the policy.
+- Tested with FETs on + MCU software reset, no load: policy 0 -> off and still off after 10 s (result 2); policy 1 -> PDSG ~1.2 s, CHG+DSG on by ~2.4 s (result 1). Left at policy 1.
+- Bug found while testing: g_fet_boot_policy was dropped by the linker (unused); now written at boot. The first test attempt aborted before touching the FETs.
+- Scope note: neither policy turns FETs on after a BQ power cycle/reset (FET_EN is lost) - that still needs `bms.py arm`. Docs: User-Guide 6.4, config/README.md.

@@ -3,11 +3,12 @@
 #ifndef BMS_CONFIG_GENERATED_H
 #define BMS_CONFIG_GENERATED_H
 
-#define BMS_CFG_COUNT                 9U
+#define BMS_CFG_COUNT                 13U
 #define BMS_CFG_AUTOCONFIG_ENABLED    1U
 #define BMS_CFG_FIRST_RUN_DELAY_S     3U
 #define BMS_CFG_CHECK_PERIOD_S        5U
 #define BMS_CFG_KEEP_AWAKE_PERIOD_S   5U
+#define BMS_CFG_FET_BOOT_POLICY       1U   /* 1 = resume previous FET state, 0 = stay off after an MCU restart */
 
 /* {data-memory address, bytes, value} */
 static const struct { uint16_t addr; uint8_t nbytes; uint16_t value; } k_bms_cfg[BMS_CFG_COUNT] = {
@@ -19,7 +20,11 @@ static const struct { uint16_t addr; uint8_t nbytes; uint16_t value; } k_bms_cfg
     { 0x9287, 1, 0x0E },   /* SCD Delay: 14 counts = about 195-210 us (library: ~15 us per count; valid 1-31) */
     { 0x9308, 1, 0x1D },   /* FET Options: Power-up default 0x0D plus bit 4 (PDSG_EN): pre-discharge before DSG closes */
     { 0x930E, 1, 0x32 },   /* Predischarge Timeout: 50 x 10 ms = 500 ms; DSG is forced on when this expires */
-    { 0x930F, 1, 0x00 }   /* Predischarge Stop Delta: 0 = voltage check disabled (LD is measured upstream of the ideal diodes and cannot see the pre-charge) */
+    { 0x930F, 1, 0x00 },   /* Predischarge Stop Delta: 0 = voltage check disabled (LD is measured upstream of the ideal diodes and cannot see the pre-charge) */
+    { 0x9301, 1, 0x0A },   /* DCHG Pin Config: PIN_FXN = 2 (DCHG, bits 1-0) + OPT1 (bit 3) = 1: pin is actively driven high (REG18, about 1.8 V) when its FET is disabled, low when it is on; weak pull-down OPT0 (bit 2) = 0 */
+    { 0x9302, 1, 0x0A },   /* DDSG Pin Config: PIN_FXN = 2 (DDSG, bits 1-0) + OPT1 (bit 3) = 1: pin is actively driven high (REG18, about 1.8 V) when its FET is disabled, low when it is on; weak pull-down OPT0 (bit 2) = 0 */
+    { 0x92FA, 1, 0x12 },   /* CFETOFF Pin Config: PIN_FXN = 2 (CFETOFF, active-high: pin HIGH = CHG + PCHG OFF) + OPT2 (bit 4) = weak pull-up to REG1. FAIL-SAFE: if the MCU is off / in reset / not driving the line, the pull-up asserts it and the FETs go off. The MCU drives the line LOW from boot to allow the FETs. */
+    { 0x92FB, 1, 0x12 }   /* DFETOFF Pin Config: PIN_FXN = 2 (DFETOFF, active-high: pin HIGH = DSG + PDSG OFF) + OPT2 (bit 4) = weak pull-up to REG1. FAIL-SAFE: if the MCU is off / in reset / not driving the line, the pull-up asserts it and the FETs go off. The MCU drives the line LOW from boot to allow the FETs. */
 };
 
 #endif /* BMS_CONFIG_GENERATED_H */

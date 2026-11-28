@@ -3,3 +3,4 @@ autoconfig_enabled,1,"1 = the MCU checks the BQ settings above at start-up and r
 first_run_delay_s,3,"Seconds after MCU start before the first check (lets the BQ and I2C settle). 1-30"
 check_period_s,5,"Seconds between checks while running. This is what repairs the BQ after a BMS power cycle. 1-30"
 keep_awake_period_s,5,"Re-send SLEEP_DISABLE this often so the BQ stays in NORMAL mode (the BQ falls back to SLEEP otherwise). 0 = off. 0-30"
+fet_boot_policy,1,"What the FETs do when the MCU (re)starts. 1 = RESUME (owner choice 2026-11-28): the MCU releases the FETOFF lines straight away and the BQ restores whatever FET state it had - if they were on, they come back on by themselves (seen ~1 s, via pre-discharge). 0 = STAY OFF: the MCU keeps the FETOFF lines asserted, sends ALL_FETS_OFF, then releases the lines - FETs stay off until someone turns them on. Note: neither turns the FETs on after a BMS (BQ) power cycle - that still needs bms.py arm."
